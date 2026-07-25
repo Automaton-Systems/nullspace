@@ -703,8 +703,14 @@ static void HandleTouchEvent(int flags, float x, float y, long pointer_id,
   static constexpr int AMOTION_MOVE         = 2;
   static constexpr int AMOTION_POINTER_DOWN = 5;
 
+  // UIKit touch coordinates use a top-left origin, while OpenGL's viewport Y
+  // offset is measured from the bottom. Convert the GL viewport to its UIKit
+  // top edge before mapping the touch into logical HUD coordinates.
+  float viewport_top = (float)screen_height - (float)(g_ViewportY + g_ViewportHeight);
+  if (viewport_top < 0.0f) viewport_top = 0.0f;
+
   float viewport_x = x - (float)g_ViewportX;
-  float viewport_y = y - (float)g_ViewportY;
+  float viewport_y = y - viewport_top;
   if (viewport_x < 0.0f) viewport_x = 0.0f;
   if (viewport_y < 0.0f) viewport_y = 0.0f;
   if (viewport_x > (float)g_ViewportWidth) viewport_x = (float)g_ViewportWidth;
@@ -737,6 +743,9 @@ static void HandleTouchEvent(int flags, float x, float y, long pointer_id,
   // Don't process game input when menu is open or scoreboard is showing
   if (!game->menu_open && !game->show_all_statboxes && self->ship < 8 && owns_right &&
       (flags == AMOTION_MOVE || flags == AMOTION_DOWN || flags == AMOTION_POINTER_DOWN)) {
+    constexpr float kRightIconHitboxWidth = 26.0f;
+    constexpr float kRightIconHitboxHeight = 25.0f;
+    constexpr int kRightIconHitboxCount = 6;
     float button_size   = 72.0f;
     float button_radius = button_size / 2.0f;
     float button_spacing = 12.0f;
@@ -754,12 +763,14 @@ static void HandleTouchEvent(int flags, float x, float y, long pointer_id,
 
     if (flags == AMOTION_DOWN && !ios_input.abilities_triggered) {
       // Right-side toggle icons (gun, bomb, stealth, cloak, xradar, antiwarp)
-      float ri_x       = lw - 26.0f;
+      float ri_x       = lw - kRightIconHitboxWidth;
       float ri_start_y = lh - 160.0f;
-      float ri_width   = 26.0f;
-      float ri_height  = 25.0f;
+      float ri_width   = kRightIconHitboxWidth;
+      float ri_height  = kRightIconHitboxHeight;
+      float ri_end_y   = ri_start_y + ri_height * kRightIconHitboxCount;
       
-      if (logical_x >= ri_x && logical_x <= lw && logical_y >= ri_start_y) {
+      if (logical_x >= ri_x && logical_x <= ri_x + ri_width &&
+          logical_y >= ri_start_y && logical_y <= ri_end_y) {
         int ri = (int)((logical_y - ri_start_y) / ri_height);
         // Index 0 = gun (multifire toggle), 1 = bomb (mine mode toggle), 2 = stealth, 3 = cloak, 4 = xradar, 5 = antiwarp
         if (ri == 0) {
@@ -803,15 +814,26 @@ static void HandleTouchEvent(int flags, float x, float y, long pointer_id,
   // One-shot taps are latched until the next frame so quick presses aren't lost.
   if (!game->menu_open && !game->show_all_statboxes && self->ship < 8 && owns_right &&
       flags == AMOTION_DOWN && !ios_input.abilities_triggered) {
+    constexpr float kBottomAbilityHitboxSpacing = 30.0f;
+    constexpr float kBottomAbilityHitboxWidth = 24.0f;
+    constexpr float kBottomAbilityHitboxHeight = 26.0f;
+    constexpr int kBottomAbilityHitboxCount = 7;
     float ability_y = lh;  // At screen bottom
     float ability_x_start = lw - 250.0f;  // Slightly more left for margin
-    float ability_item_width = 30.0f;  // Horizontal spacing
-    float ability_item_height = 26.0f;  // Height of rotated icon
+    float ability_item_spacing = kBottomAbilityHitboxSpacing;
+    float ability_item_width = kBottomAbilityHitboxWidth;
+    float ability_item_height = kBottomAbilityHitboxHeight;
+    float ability_end_x = ability_x_start + ability_item_spacing * (kBottomAbilityHitboxCount - 1) + ability_item_width;
     
-    // Check if touch is within the ability button area (icons grow upward from bottom)
-    if (logical_y >= ability_y - ability_item_height && logical_y <= ability_y && logical_x >= ability_x_start) {
-      int idx = (int)((logical_x - ability_x_start) / ability_item_width);
-      if (idx >= 0 && idx < 7) {
+    if (logical_y >= ability_y - ability_item_height && logical_y <= ability_y &&
+        logical_x >= ability_x_start && logical_x <= ability_end_x) {
+      for (int idx = 0; idx < kBottomAbilityHitboxCount; ++idx) {
+        float item_x = ability_x_start + ability_item_spacing * idx;
+
+        if (logical_x < item_x || logical_x > item_x + ability_item_width) {
+          continue;
+        }
+
         null::InputAction act;
         switch (idx) {
           case 0: act = null::InputAction::Burst;  break;
@@ -827,8 +849,10 @@ static void HandleTouchEvent(int flags, float x, float y, long pointer_id,
             break;
           default: act = null::InputAction::Burst; break;
         }
+
         QueueTouchAction(act);
         ios_input.abilities_triggered = true;
+        break;
       }
     }
   }
