@@ -4,7 +4,7 @@ plugins {
 
 android {
     namespace 'com.systems.automaton.nullorbit'
-    compileSdkVersion 35
+    compileSdkVersion 36
 
     signingConfigs {
         release {
@@ -18,9 +18,9 @@ android {
     defaultConfig {
         applicationId "com.systems.automaton.nullorbit"
         minSdkVersion 21
-        targetSdkVersion 35
-        versionCode 3
-        versionName "1.0"
+        targetSdkVersion 36
+        versionCode 4
+        versionName "1.1"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
