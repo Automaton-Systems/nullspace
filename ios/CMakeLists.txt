@@ -51,6 +51,7 @@ set(IOS_WRAPPER_SOURCES
     NullOrbit/nullspace_ios.mm
     NullOrbit/ViewController.mm
     NullOrbit/AppDelegate.mm
+    NullOrbit/SceneDelegate.mm
     NullOrbit/GameView.mm
     NullOrbit/main.m)
 
