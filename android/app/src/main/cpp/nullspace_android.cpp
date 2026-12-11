@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
+#include <mutex>
 
 static EGLDisplay g_EglDisplay = EGL_NO_DISPLAY;
 static EGLSurface g_EglSurface = EGL_NO_SURFACE;
@@ -32,6 +33,21 @@ static struct android_app* g_App = NULL;
 static bool g_Initialized = false;
 static bool g_EglContextCreated = false;  // true once display/context/resources are up
 static char g_LogTag[] = "nullspace";
+
+struct SafeArea {
+  int width, height, left, top, right, bottom;
+};
+
+static SafeArea g_PendingArea{}, g_Area{};
+static std::mutex g_AreaMutex;
+static float g_GameScale;
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_systems_automaton_nullorbit_MainActivity_setSafeArea(JNIEnv*, jclass, jint width, jint height,
+                                                             jint left, jint top, jint right, jint bottom) {
+  std::lock_guard<std::mutex> lock(g_AreaMutex);
+  g_PendingArea = {width, height, left, top, right, bottom};
+}
 
 // Login screen background sprites
 static GLuint g_ShipTextureId = 0;
@@ -260,15 +276,12 @@ struct nullspace {
   bool HandleMainMenu() {
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplAndroid_NewFrame();
-    ImGui::NewFrame();
-
-    PollUnicodeChars();
-
     ImGuiIO& io = ImGui::GetIO();
-
-    // Use physical dimensions for ImGui framebuffer scaling
+    if (g_Area.width) io.DisplaySize = ImVec2(g_Area.width, g_Area.height);
     io.DisplayFramebufferScale.x = physical_width / io.DisplaySize.x;
     io.DisplayFramebufferScale.y = physical_height / io.DisplaySize.y;
+    ImGui::NewFrame();
+    PollUnicodeChars();
 
     // iOS-style: Pure black background, no sprites
     ImGui::GetStyle().Colors[ImGuiCol_WindowBg] = ImVec4(0.0f, 0.0f, 0.0f, 1.0f);
@@ -281,15 +294,16 @@ struct nullspace {
     ImGui::GetStyle().WindowPadding = ImVec2(0.0f, 0.0f);
 
     // Full screen window
-    ImGui::SetNextWindowPos(ImVec2(0, 0));
-    ImGui::SetNextWindowSize(io.DisplaySize);
+    ImVec2 menu_size(io.DisplaySize.x - g_Area.left - g_Area.right, io.DisplaySize.y - g_Area.top - g_Area.bottom);
+    ImGui::SetNextWindowPos(ImVec2(g_Area.left, g_Area.top));
+    ImGui::SetNextWindowSize(menu_size);
     
     ImGuiWindowFlags window_flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | 
                                      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
                                      ImGuiWindowFlags_NoScrollbar;
     
     if (ImGui::Begin("LoginScreen", nullptr, window_flags)) {
-      float center_x = io.DisplaySize.x * 0.5f;
+      float center_x = menu_size.x * 0.5f;
       
       // Get/generate username
       if (!g_AndroidSettings.username.empty()) {
@@ -306,7 +320,7 @@ struct nullspace {
       // ═══════════════════════════════════════════════════════════════
       
       // TITLE: "NULLORBIT" at 8% down (matching iOS)
-      float title_y = io.DisplaySize.y * 0.08f;
+      float title_y = menu_size.y * 0.08f;
       ImGui::SetCursorPosY(title_y);
       ImGui::SetWindowFontScale(5.0f);
       float title_width = ImGui::CalcTextSize("NULLORBIT").x;
@@ -315,7 +329,7 @@ struct nullspace {
       ImGui::SetWindowFontScale(1.0f);
       
       // USERNAME SECTION: at 28% down (matching iOS)
-      float username_y = io.DisplaySize.y * 0.28f;
+      float username_y = menu_size.y * 0.28f;
       ImGui::SetCursorPosY(username_y);
       
       // Player label and username centered
@@ -331,7 +345,7 @@ struct nullspace {
       // RESET button on far right (wider to fit "RESET NAME" text)
       float reset_width = 380.0f;
       float reset_height = 100.0f;
-      ImGui::SetCursorPos(ImVec2(io.DisplaySize.x - reset_width - 20.0f, username_y));
+      ImGui::SetCursorPos(ImVec2(menu_size.x - reset_width - 20.0f, username_y));
       ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
       ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
       ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.871f, 0.192f, 0.031f, 1.0f));  // Red #DE3108
@@ -347,7 +361,7 @@ struct nullspace {
       ImGui::PopStyleVar(2);
       
       // ARENA SELECTION LABEL: at 42% down (above buttons, with margin from username)
-      float label_y = io.DisplaySize.y * 0.42f;
+      float label_y = menu_size.y * 0.42f;
       ImGui::SetCursorPosY(label_y);
       ImGui::SetWindowFontScale(1.6f);
       float label_width = ImGui::CalcTextSize("Select an arena").x;
@@ -356,11 +370,11 @@ struct nullspace {
       ImGui::SetWindowFontScale(1.0f);
       
       // GAME MODE BUTTONS: at 50% down (with margin from label)
-      float buttons_y = io.DisplaySize.y * 0.50f;
-      float button_margin = io.DisplaySize.x * 0.10f;  // 10% margins on each side
-      float button_width = io.DisplaySize.x - (button_margin * 2);
-      float tw_button_height = io.DisplaySize.y * 0.15f;  // 15% of screen height (taller)
-      float button_spacing = io.DisplaySize.y * 0.04f;  // 4% of screen height for spacing
+      float buttons_y = menu_size.y * 0.50f;
+      float button_margin = menu_size.x * 0.10f;  // 10% margins on each side
+      float button_width = menu_size.x - (button_margin * 2);
+      float tw_button_height = menu_size.y * 0.15f;  // 15% of screen height (taller)
+      float button_spacing = menu_size.y * 0.04f;  // 4% of screen height for spacing
       
       ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f);
       
@@ -375,9 +389,9 @@ struct nullspace {
       
       // TDM buttons side by side (below Trench Wars)
       float tdm_buttons_y = buttons_y + tw_button_height + button_spacing;
-      float button_padding = io.DisplaySize.x * 0.04f;  // 4% of screen width between buttons
+      float button_padding = menu_size.x * 0.04f;  // 4% of screen width between buttons
       float tdm_button_width = (button_width - button_padding) / 2.0f;
-      float tdm_button_height = io.DisplaySize.y * 0.12f;  // 12% of screen height (shorter than TW)
+      float tdm_button_height = menu_size.y * 0.12f;  // 12% of screen height (shorter than TW)
       
       // Team Deathmatch button (left)
       ImGui::SetCursorPos(ImVec2(button_margin, tdm_buttons_y));
@@ -403,7 +417,7 @@ struct nullspace {
       #ifndef NDEBUG
         float emu_size = 100.0f;
         float emu_margin = 20.0f;
-        ImGui::SetCursorPos(ImVec2(io.DisplaySize.x - emu_size - emu_margin, emu_margin));
+        ImGui::SetCursorPos(ImVec2(menu_size.x - emu_size - emu_margin, emu_margin));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f);
         ImGui::SetWindowFontScale(1.0f);
         if (ImGui::Button("EMU", ImVec2(emu_size, emu_size))) {
@@ -627,6 +641,8 @@ void init(struct android_app* app) {
   // Calculate logical dimensions for game rendering
   int logical_width = (int)(surface_width / game_scale);
   int logical_height = (int)(surface_height / game_scale);
+  g_GameScale = game_scale;
+  g_Area = {};
   
   __android_log_print(ANDROID_LOG_INFO, g_LogTag, 
                       "Device: %s, Density: %d, Size: %dx%d dp, Scale: %.2f, Physical: %dx%d, Logical: %dx%d", 
@@ -678,7 +694,7 @@ static bool ensureSurface() {
     return false;
   }
 
-  // Restore viewport to the physical dimensions
+  g_Area = {};
   glViewport(0, 0, g_PhysicalWidth, g_PhysicalHeight);
 
   __android_log_print(ANDROID_LOG_INFO, g_LogTag, "ensureSurface: EGL surface recreated, viewport %dx%d", g_PhysicalWidth, g_PhysicalHeight);
@@ -690,6 +706,35 @@ void tick() {
 
   // Lazily recreate EGL surface if lost (e.g. resume without INIT_WINDOW on Samsung)
   if (!ensureSurface()) return;
+
+  SafeArea area;
+  {
+    std::lock_guard<std::mutex> lock(g_AreaMutex);
+    area = g_PendingArea;
+  }
+  if (area.width && (area.width != g_Area.width || area.height != g_Area.height || area.left != g_Area.left ||
+                     area.top != g_Area.top || area.right != g_Area.right || area.bottom != g_Area.bottom)) {
+    g_Area = area;
+    float sx = (float)g_PhysicalWidth / area.width, sy = (float)g_PhysicalHeight / area.height;
+    int x = (int)ceilf(area.left * sx), y = (int)ceilf(area.bottom * sy);
+    int w = g_PhysicalWidth - x - (int)ceilf(area.right * sx);
+    int h = g_PhysicalHeight - y - (int)ceilf(area.top * sy);
+    glViewport(x, y, w, h);
+    auto& state = null::g_nullspace;
+    state.surface_width = (int)(w / g_GameScale);
+    state.surface_height = (int)(h / g_GameScale);
+    if (state.screen == null::GameScreen::Playing && state.game) {
+      auto& game = *state.game;
+      null::Vector2f dim(state.surface_width, state.surface_height);
+      float z = (float)null::Layer::Count;
+      game.camera.surface_dim = game.ui_camera.surface_dim = game.connection.view_dim = dim;
+      float half = game.camera.scale * 0.5f;
+      game.camera.projection = null::Orthographic(-dim.x * half, dim.x * half, dim.y * half, -dim.y * half, -z, z);
+      game.ui_camera.projection = null::Orthographic(0, dim.x, dim.y, 0, -z, z);
+      game.statbox.sliding_view.max_size = state.surface_height * 3 / (4 * 12);
+      game.RecreateRadar();
+    }
+  }
 
   if (!null::g_nullspace.Update()) {
     exit(0);
@@ -763,8 +808,8 @@ static void handleAppCmd(struct android_app* app, int32_t appCmd) {
 
 static int32_t handleInputEvent(struct android_app* app, AInputEvent* inputEvent) {
   if (AInputEvent_getType(inputEvent) == AINPUT_EVENT_TYPE_MOTION) {
-    int screen_width = ANativeWindow_getWidth(app->window);
-    int screen_height = ANativeWindow_getHeight(app->window);
+    int screen_width = g_Area.width ? g_Area.width - g_Area.left - g_Area.right : ANativeWindow_getWidth(app->window);
+    int screen_height = g_Area.height ? g_Area.height - g_Area.top - g_Area.bottom : ANativeWindow_getHeight(app->window);
 
     int action = AMotionEvent_getAction(inputEvent);
     unsigned int flags = action & AMOTION_EVENT_ACTION_MASK;
@@ -779,8 +824,8 @@ static int32_t handleInputEvent(struct android_app* app, AInputEvent* inputEvent
     }
 
     // Use first pointer for primary touch (flying/menu/spectate)
-    float x = AMotionEvent_getX(inputEvent, 0);
-    float y = AMotionEvent_getY(inputEvent, 0);
+    float x = AMotionEvent_getX(inputEvent, 0) - g_Area.left;
+    float y = AMotionEvent_getY(inputEvent, 0) - g_Area.top;
     
     float nx = (x / screen_width) - 0.5f;
     float ny = (y / screen_height) - 0.5f;
@@ -796,8 +841,8 @@ static int32_t handleInputEvent(struct android_app* app, AInputEvent* inputEvent
           bool bomb_pressed = false;
           
           for (size_t i = 0; i < pointer_count; ++i) {
-            float px = AMotionEvent_getX(inputEvent, i);
-            float py = AMotionEvent_getY(inputEvent, i);
+            float px = AMotionEvent_getX(inputEvent, i) - g_Area.left;
+            float py = AMotionEvent_getY(inputEvent, i) - g_Area.top;
             float logical_x = px * (null::g_nullspace.surface_width / (float)screen_width);
             float logical_y = py * (null::g_nullspace.surface_height / (float)screen_height);
             float logical_screen_width = (float)null::g_nullspace.surface_width;
@@ -1225,8 +1270,8 @@ static int32_t handleInputEvent(struct android_app* app, AInputEvent* inputEvent
             float dpad_touch_y = 0.0f;
             
             for (size_t i = 0; i < pointer_count; ++i) {
-              float px = AMotionEvent_getX(inputEvent, i);
-              float py = AMotionEvent_getY(inputEvent, i);
+              float px = AMotionEvent_getX(inputEvent, i) - g_Area.left;
+              float py = AMotionEvent_getY(inputEvent, i) - g_Area.top;
               float logical_x = px * (null::g_nullspace.surface_width / (float)screen_width);
               float logical_y = py * (null::g_nullspace.surface_height / (float)screen_height);
               
@@ -1322,7 +1367,7 @@ void android_main(struct android_app* app) {
     struct android_poll_source* out_data;
 
     // Poll all events. If the app is not visible, this loop blocks until g_Initialized == true.
-    while (ALooper_pollAll(g_Initialized ? 0 : -1, NULL, &out_events, (void**)&out_data) >= 0) {
+    while (ALooper_pollOnce(g_Initialized ? 0 : -1, NULL, &out_events, (void**)&out_data) >= 0) {
       // Process one event
       if (out_data != NULL) out_data->process(app, out_data);
 
